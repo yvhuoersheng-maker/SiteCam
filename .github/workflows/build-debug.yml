@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,18 +24,23 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
+      - name: Install Android SDK packages
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || {
+            echo "--- install failed, listing available ---"
+            "$SDKM" --list | grep -E "platforms;android-3|build-tools;36" | tail -30
+          }
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ls $ANDROID_HOME/platforms || true
 
-      - name: Fix gradle.properties (drop hardcoded mac java home)
+      - name: Fix gradle.properties
         run: |
           sed -i '/org.gradle.java.home/d' gradle.properties
-          grep -n jvmargs gradle.properties
+          cat gradle.properties
 
       - name: Build debug APK
         run: |
@@ -40,8 +48,9 @@ jobs:
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: SiteCam-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          if-no-files-found: warn
